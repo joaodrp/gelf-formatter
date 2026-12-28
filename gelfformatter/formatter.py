@@ -127,9 +127,9 @@ class GelfFormatter(logging.Formatter):
         .. _logging.Formatter.format:
            https://docs.python.org/3/library/logging.html#logging.Formatter.format
         """
-        return json.dumps(self.parse(record))
+        return json.dumps(self.to_dict(record))
 
-    def parse(self, record: logging.LogRecord) -> dict[str, Any]:
+    def to_dict(self, record: logging.LogRecord) -> dict[str, Any]:
         """Build the GELF fields for a log record before JSON serialization.
 
         Subclasses can override this method to customize the message returned

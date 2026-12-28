@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `GelfFormatter.parse(record)` exposes the GELF fields before JSON serialization.
+- `GelfFormatter.to_dict(record)` exposes the GELF fields before JSON serialization.
 
 ## [1.0.0] - 2026-01-25
 

@@ -54,7 +54,7 @@ class TestGelfFormatter(TestCase):
             },
         )
 
-    def testParseReturnsGelfFields(self):
+    def testToDictReturnsGelfFields(self):
         formatter = GelfFormatter(ignored_attrs=["ignored"])
         record = logging.makeLogRecord(
             {
@@ -66,17 +66,17 @@ class TestGelfFormatter(TestCase):
             }
         )
 
-        fields = formatter.parse(record)
+        fields = formatter.to_dict(record)
 
         self.assertEqual(fields["short_message"], "hello world")
         self.assertEqual(fields["_count"], 3)
         self.assertNotIn("_ignored", fields)
         self.assertEqual(fields, json.loads(formatter.format(record)))
 
-    def testFormatUsesOverriddenParse(self):
+    def testFormatUsesOverriddenToDict(self):
         class CustomFormatter(GelfFormatter):
-            def parse(self, record):
-                fields = super().parse(record)
+            def to_dict(self, record):
+                fields = super().to_dict(record)
                 fields["_service"] = fields.pop("_app")
                 return fields
 

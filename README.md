@@ -170,14 +170,14 @@ handler.addFilter(ContextFilter())
 
 ### Customizing a GELF message
 
-`formatter.parse(record)` returns the GELF fields as a dictionary. Override
-`parse` in a subclass to change fields before `format` serializes them to JSON.
+`formatter.to_dict(record)` returns the GELF fields as a dictionary. Override
+`to_dict` in a subclass to change fields before `format` serializes them to JSON.
 For example, rename an additional field while keeping the standard fields:
 
 ```python
 class ServiceFormatter(GelfFormatter):
-    def parse(self, record):
-        fields = super().parse(record)
+    def to_dict(self, record):
+        fields = super().to_dict(record)
         if "_app" in fields:
             fields["_service"] = fields.pop("_app")
         return fields
