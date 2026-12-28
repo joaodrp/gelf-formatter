@@ -127,6 +127,14 @@ class GelfFormatter(logging.Formatter):
         .. _logging.Formatter.format:
            https://docs.python.org/3/library/logging.html#logging.Formatter.format
         """
+        return json.dumps(self.to_dict(record))
+
+    def to_dict(self, record: logging.LogRecord) -> dict[str, Any]:
+        """Build the GELF fields for a log record before JSON serialization.
+
+        Subclasses can override this method to customize the message returned
+        by format(). Each call returns a new dictionary.
+        """
         # Base GELF message structure
         log_record: dict[str, Any] = {
             "version": GELF_VERSION,
@@ -137,7 +145,7 @@ class GelfFormatter(logging.Formatter):
         }
 
         # Capture exception info, if any
-        if record.exc_info is not None:
+        if record.exc_info:
             log_record["full_message"] = self.formatException(record.exc_info)
 
         # Set asctime field if required
@@ -159,9 +167,6 @@ class GelfFormatter(logging.Formatter):
                     # If value is not JSON serializable, convert to string
                     log_record[_prefix(key)] = str(value)
                 else:
-                    # If value is JSON serializable,
-                    # value will be encoded in the following return
                     log_record[_prefix(key)] = value
 
-        # Serialize as JSON
-        return json.dumps(log_record)
+        return log_record

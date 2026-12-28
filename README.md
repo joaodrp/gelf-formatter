@@ -64,7 +64,7 @@ logging.basicConfig(level=logging.DEBUG, handlers=[handler])
 Alternatively, configure a local [`logging.Logger`](https://docs.python.org/3/library/logging.html#logging.Logger) instance through [`logging.Logger.addHandler`](https://docs.python.org/3/library/logging.html#logging.Logger.addHandler):
 
 ```python
-logger = logging.getLogger('my-app')
+logger = logging.getLogger("my-app")
 logger.addHandler(handler)
 ```
 
@@ -100,7 +100,7 @@ The `full_message` field is used to store the traceback of exceptions. Log them 
 ```python
 import urllib.request
 
-req = urllib.request.Request('http://www.pythonnn.org')
+req = urllib.request.Request("http://www.pythonnn.org")
 try:
     urllib.request.urlopen(req)
 except urllib.error.URLError as e:
@@ -164,7 +164,23 @@ class ContextFilter(logging.Filter):
         record.environment = os.environ.get("APP_ENV")
         return True
 
+
 handler.addFilter(ContextFilter())
+```
+
+### Customizing a GELF message
+
+`formatter.to_dict(record)` returns the GELF fields as a dictionary. Override
+`to_dict` in a subclass to change fields before `format` serializes them to JSON.
+For example, rename an additional field while keeping the standard fields:
+
+```python
+class ServiceFormatter(GelfFormatter):
+    def to_dict(self, record):
+        fields = super().to_dict(record)
+        if "_app" in fields:
+            fields["_service"] = fields.pop("_app")
+        return fields
 ```
 
 ## License

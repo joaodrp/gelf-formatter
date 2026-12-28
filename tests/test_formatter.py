@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 from gelfformatter.formatter import GELF_LEVELS, GelfFormatter, _prefix
 
-
 TIME = 1556565019.768748
 TIME_NS = 1556565019768748000  # TIME in nanoseconds for Python 3.13+
 HOST = "server-x"
@@ -18,7 +17,7 @@ MSG = "test message"
 def chomp(x):
     if x.endswith("\r\n"):
         return x[:-2]
-    if x.endswith("\n") or x.endswith("\r"):
+    if x.endswith(("\n", "\r")):
         return x[:-1]
     return x
 
@@ -35,6 +34,7 @@ class TestGelfFormatter(TestCase):
         self.log_handler = logging.StreamHandler(self.buffer)
 
         self.logger.addHandler(self.log_handler)
+        self.addCleanup(self.logger.removeHandler, self.log_handler)
 
     def testBase(self):
         formatter = GelfFormatter()
@@ -53,6 +53,39 @@ class TestGelfFormatter(TestCase):
                 "level": 6,
             },
         )
+
+    def testToDictReturnsGelfFields(self):
+        formatter = GelfFormatter(ignored_attrs=["ignored"])
+        record = logging.makeLogRecord(
+            {
+                "msg": "hello %s",
+                "args": ("world",),
+                "levelno": logging.INFO,
+                "ignored": True,
+                "count": 3,
+            }
+        )
+
+        fields = formatter.to_dict(record)
+
+        self.assertEqual(fields["short_message"], "hello world")
+        self.assertEqual(fields["_count"], 3)
+        self.assertNotIn("_ignored", fields)
+        self.assertEqual(fields, json.loads(formatter.format(record)))
+
+    def testFormatUsesOverriddenToDict(self):
+        class CustomFormatter(GelfFormatter):
+            def to_dict(self, record):
+                fields = super().to_dict(record)
+                fields["_service"] = fields.pop("_app")
+                return fields
+
+        self.log_handler.setFormatter(CustomFormatter())
+        self.logger.info(MSG, extra={"app": "orders"})
+
+        fields = json.loads(self.buffer.getvalue())
+        self.assertEqual(fields["_service"], "orders")
+        self.assertNotIn("_app", fields)
 
     def testExtra(self):
         formatter = GelfFormatter()
@@ -91,16 +124,18 @@ class TestGelfFormatter(TestCase):
         self.log_handler.setFormatter(formatter)
 
         try:
-            raise Exception("some error")
-        except Exception:
-            pass
-
-        full_message = chomp(traceback.format_exc())
-
-        self.logger.exception(MSG)
+            raise ValueError("some error")
+        except ValueError:
+            full_message = chomp(traceback.format_exc())
+            self.logger.exception(MSG)
 
         gelf = json.loads(self.buffer.getvalue())
         self.assertEqual(gelf["full_message"], full_message)
+
+    def testDisabledExcInfo(self):
+        self.log_handler.setFormatter(GelfFormatter())
+        self.logger.info(MSG, exc_info=False)
+        self.assertNotIn("full_message", json.loads(self.buffer.getvalue()))
 
     def testAsctime(self):
         formatter = GelfFormatter(allowed_reserved_attrs=["asctime"])
