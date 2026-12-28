@@ -76,6 +76,55 @@ def _prefix(value: str) -> str:
     return value if value.startswith("_") else f"_{value}"
 
 
+def _remove_ignored_attrs(
+    value: Any,
+    ignored: set[str],
+    _seen: dict[int, Any] | None = None,
+) -> Any:
+    """Recursively removes ignored keys from nested dicts, lists, and tuples.
+
+    Args:
+        value: The attribute value to filter.
+        ignored: Set of key names to remove from nested dictionaries.
+        _seen: Internal map of visited container IDs to filtered copies for
+            cycle and shared-reference handling.
+
+    Returns:
+        A filtered copy for container values, or the original value for
+        non-container types.
+    """
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+
+    if _seen is None:
+        _seen = {}
+
+    obj_id = id(value)
+    if obj_id in _seen:
+        return _seen[obj_id]
+
+    if isinstance(value, dict):
+        filtered_dict: dict[Any, Any] = {}
+        _seen[obj_id] = filtered_dict
+        for key, item in value.items():
+            if not (isinstance(key, str) and key in ignored):
+                filtered_dict[key] = _remove_ignored_attrs(item, ignored, _seen)
+        return filtered_dict
+
+    if isinstance(value, list):
+        filtered_list: list[Any] = []
+        _seen[obj_id] = filtered_list
+        for item in value:
+            filtered_list.append(_remove_ignored_attrs(item, ignored, _seen))
+        return filtered_list
+
+    filtered_tuple = tuple(
+        _remove_ignored_attrs(item, ignored, _seen) for item in value
+    )
+    _seen[obj_id] = filtered_tuple
+    return filtered_tuple
+
+
 class GelfFormatter(logging.Formatter):
     """A custom logging formatter for GELF.
 
@@ -90,6 +139,10 @@ class GelfFormatter(logging.Formatter):
         via the `extra` keyword that will be ignored in addition to the reserved fields
         and not be present in the ouput.
 
+        recursive_ignore: When True, keys in `ignored_attrs` are also removed
+        recursively from nested dictionaries (including those inside lists and tuples).
+        Defaults to False.
+
     .. _logging.Formatter:
        https://docs.python.org/3/library/logging.html#logging.Formatter
 
@@ -99,17 +152,20 @@ class GelfFormatter(logging.Formatter):
 
     allowed_reserved_attrs: list[str]
     ignored_attrs: list[str]
+    recursive_ignore: bool
     _hostname: str
 
     def __init__(
         self,
         allowed_reserved_attrs: list[str] | None = None,
         ignored_attrs: list[str] | None = None,
+        recursive_ignore: bool = False,
     ) -> None:
         """Initializes a GelfFormatter."""
         super().__init__()
         self.allowed_reserved_attrs = allowed_reserved_attrs or []
         self.ignored_attrs = ignored_attrs or []
+        self.recursive_ignore = recursive_ignore
         self._hostname = socket.gethostname()
 
     def format(self, record: logging.LogRecord) -> str:
@@ -158,9 +214,17 @@ class GelfFormatter(logging.Formatter):
         ]
         excluded_attrs += self.ignored_attrs
 
+        ignored_attrs_set = (
+            set(self.ignored_attrs)
+            if self.recursive_ignore and self.ignored_attrs
+            else None
+        )
+
         # Everything else is considered an additional attribute
         for key, value in record.__dict__.items():
             if key not in GELF_IGNORED_ATTRS and key not in excluded_attrs:
+                if ignored_attrs_set is not None:
+                    value = _remove_ignored_attrs(value, ignored_attrs_set)
                 try:
                     json.dumps(value)
                 except (TypeError, OverflowError):
