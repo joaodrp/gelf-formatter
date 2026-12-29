@@ -64,6 +64,25 @@ RESERVED_ATTRS: tuple[str, ...] = (
 """
 
 
+def _gelf_level(levelno: int) -> int:
+    """Maps a Python logging level number to a GELF/syslog severity.
+
+    Exact entries in `GELF_LEVELS` take precedence. Unrecognized custom levels
+    map by numeric threshold to the nearest standard severity band.
+    """
+    if levelno in GELF_LEVELS:
+        return GELF_LEVELS[levelno]
+    if levelno >= logging.CRITICAL:
+        return GELF_LEVELS[logging.CRITICAL]
+    if levelno >= logging.ERROR:
+        return GELF_LEVELS[logging.ERROR]
+    if levelno >= logging.WARNING:
+        return GELF_LEVELS[logging.WARNING]
+    if levelno >= logging.INFO:
+        return GELF_LEVELS[logging.INFO]
+    return GELF_LEVELS[logging.DEBUG]
+
+
 def _prefix(value: str) -> str:
     """Prefixes a string with an underscore.
 
@@ -196,7 +215,7 @@ class GelfFormatter(logging.Formatter):
             "version": GELF_VERSION,
             "short_message": record.getMessage(),
             "timestamp": record.created,
-            "level": GELF_LEVELS[record.levelno],
+            "level": _gelf_level(record.levelno),
             "host": self._hostname,
         }
 
