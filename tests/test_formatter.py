@@ -176,6 +176,33 @@ class TestGelfFormatter(TestCase):
             self.buffer.truncate(0)
             self.buffer.seek(0)
 
+    def testCustomLevels(self):
+        formatter = GelfFormatter()
+        self.log_handler.setFormatter(formatter)
+
+        cases = [
+            (-10, 7),
+            (logging.NOTSET, 7),
+            (5, 7),
+            (19, 7),
+            (25, 6),
+            (29, 6),
+            (35, 4),
+            (39, 4),
+            (45, 3),
+            (49, 3),
+            (55, 2),
+            (60, 2),
+        ]
+
+        for levelno, expected in cases:
+            record = logging.makeLogRecord({"msg": MSG, "levelno": levelno})
+            self.assertEqual(formatter.to_dict(record)["level"], expected)
+            self.assertEqual(json.loads(formatter.format(record))["level"], expected)
+
+        self.logger.log(25, MSG)
+        self.assertEqual(json.loads(self.buffer.getvalue())["level"], 6)
+
     def testLogRecordAddFields(self):
         formatter = GelfFormatter(
             allowed_reserved_attrs=["module", "filename", "this should be ignored"]
