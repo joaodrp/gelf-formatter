@@ -151,7 +151,27 @@ logging.debug("app config", extra={"connection": "local", "secret": "verySecret!
 {"version": "1.1", "short_message": "app config", "timestamp": 1557346554.989846, "level": 6, "host": "my-server", "_connection": "local"}
 ```
 
-Note: Only root-level keys are filtered. Nested fields within objects are not filtered.
+By default, only root-level keys are filtered. Set `recursive_ignore=True` to also remove ignored keys at any depth within nested dictionaries (including dictionaries inside lists and tuples):
+
+```python
+formatter = GelfFormatter(
+    ignored_attrs=["secret", "password"],
+    recursive_ignore=True,
+)
+
+logging.debug(
+    "app config",
+    extra={
+        "connection": "local",
+        "secret": "verySecret!",
+        "mysql": {"user": "test", "password": "will_not_be_logged"},
+    },
+)
+```
+
+```json
+{"version": "1.1", "short_message": "app config", "timestamp": 1557346554.989846, "level": 6, "host": "my-server", "_connection": "local", "_mysql": {"user": "test"}}
+```
 
 #### Context Fields
 

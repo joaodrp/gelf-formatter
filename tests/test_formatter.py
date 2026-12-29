@@ -6,7 +6,12 @@ from io import StringIO
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
-from gelfformatter.formatter import GELF_LEVELS, GelfFormatter, _prefix
+from gelfformatter.formatter import (
+    GELF_LEVELS,
+    GelfFormatter,
+    _prefix,
+    _remove_ignored_attrs,
+)
 
 TIME = 1556565019.768748
 TIME_NS = 1556565019768748000  # TIME in nanoseconds for Python 3.13+
@@ -212,6 +217,285 @@ class TestGelfFormatter(TestCase):
             },
         )
 
+    def testRecursiveIgnoreDisabledByDefault(self):
+        formatter = GelfFormatter(ignored_attrs=["secret", "password"])
+        self.log_handler.setFormatter(formatter)
+
+        self.logger.info(
+            MSG,
+            extra={
+                "connection": "local",
+                "secret": "verySecret!",
+                "mysql": {"user": "test", "password": "will_be_logged"},
+            },
+        )
+
+        gelf = json.loads(self.buffer.getvalue())
+        self.assertNotIn("_secret", gelf)
+        self.assertEqual(gelf["_connection"], "local")
+        self.assertEqual(gelf["_mysql"], {"user": "test", "password": "will_be_logged"})
+
+    def testRecursiveIgnoreNestedDicts(self):
+        formatter = GelfFormatter(
+            ignored_attrs=["secret", "password"],
+            recursive_ignore=True,
+        )
+        self.log_handler.setFormatter(formatter)
+
+        self.logger.info(
+            MSG,
+            extra={
+                "connection": "local",
+                "secret": "verySecret!",
+                "mysql": {"user": "test", "password": "hidden"},
+                "deep": {
+                    "first": 1,
+                    "secret": "drop-me",
+                    "nested": {
+                        "alpha": "a",
+                        "password": "also-hidden",
+                        "beta": "b",
+                        "deeper": {"password": "gone", "gamma": "c"},
+                    },
+                    "second": 2,
+                },
+                "only_secret": {"secret": "gone"},
+            },
+        )
+
+        gelf = json.loads(self.buffer.getvalue())
+        self.assertNotIn("_secret", gelf)
+        self.assertEqual(gelf["_connection"], "local")
+        self.assertEqual(gelf["_mysql"], {"user": "test"})
+        self.assertEqual(
+            gelf["_deep"],
+            {
+                "first": 1,
+                "nested": {
+                    "alpha": "a",
+                    "beta": "b",
+                    "deeper": {"gamma": "c"},
+                },
+                "second": 2,
+            },
+        )
+        self.assertEqual(list(gelf["_deep"].keys()), ["first", "nested", "second"])
+        self.assertEqual(
+            list(gelf["_deep"]["nested"].keys()), ["alpha", "beta", "deeper"]
+        )
+        self.assertEqual(gelf["_only_secret"], {})
+
+    def testRecursiveIgnoreRuntimeToggleAndEmptyIgnoredAttrs(self):
+        formatter = GelfFormatter(ignored_attrs=["password"])
+        record = logging.makeLogRecord(
+            {
+                "msg": MSG,
+                "levelno": logging.INFO,
+                "mysql": {"user": "test", "password": "secret"},
+            }
+        )
+
+        self.assertEqual(
+            formatter.to_dict(record)["_mysql"],
+            {"user": "test", "password": "secret"},
+        )
+
+        formatter.recursive_ignore = True
+        self.assertEqual(formatter.to_dict(record)["_mysql"], {"user": "test"})
+
+        empty_formatter = GelfFormatter(recursive_ignore=True)
+        self.assertEqual(
+            empty_formatter.to_dict(record)["_mysql"],
+            {"user": "test", "password": "secret"},
+        )
+
+    def testRecursiveIgnoreListsAndTuples(self):
+        formatter = GelfFormatter(
+            ignored_attrs=["password", "token"],
+            recursive_ignore=True,
+        )
+        record = logging.makeLogRecord(
+            {
+                "msg": MSG,
+                "levelno": logging.INFO,
+                "users": [
+                    {"user": "alice", "password": "123"},
+                    [{"user": "bob", "token": "abc"}],
+                    "password",
+                ],
+                "creds": (
+                    {"user": "carol", "password": "456", "role": "password"},
+                    "token",
+                ),
+            }
+        )
+
+        fields = formatter.to_dict(record)
+        self.assertEqual(
+            fields["_users"],
+            [{"user": "alice"}, [{"user": "bob"}], "password"],
+        )
+        self.assertIsInstance(fields["_creds"], tuple)
+        self.assertEqual(
+            fields["_creds"],
+            ({"user": "carol", "role": "password"}, "token"),
+        )
+
+        serialized = json.loads(formatter.format(record))
+        self.assertEqual(
+            serialized["_creds"],
+            [{"user": "carol", "role": "password"}, "token"],
+        )
+
+    def testRecursiveIgnoreDoesNotMutateOriginalObjects(self):
+        formatter = GelfFormatter(
+            ignored_attrs=["password"],
+            recursive_ignore=True,
+        )
+        self.log_handler.setFormatter(formatter)
+
+        mysql = {"user": "test", "password": "secret"}
+        entries = [{"name": "a", "password": "123"}]
+        pair = ({"name": "b", "password": "456"},)
+        record = logging.makeLogRecord(
+            {
+                "msg": MSG,
+                "levelno": logging.INFO,
+                "mysql": mysql,
+                "entries": entries,
+                "pair": pair,
+            }
+        )
+
+        fields = formatter.to_dict(record)
+        self.assertEqual(fields["_mysql"], {"user": "test"})
+        self.assertEqual(fields["_entries"], [{"name": "a"}])
+        self.assertEqual(fields["_pair"], ({"name": "b"},))
+
+        self.assertEqual(mysql, {"user": "test", "password": "secret"})
+        self.assertEqual(entries, [{"name": "a", "password": "123"}])
+        self.assertEqual(pair, ({"name": "b", "password": "456"},))
+        self.assertIs(record.mysql, mysql)
+        self.assertIs(record.entries, entries)
+        self.assertIs(record.pair, pair)
+
+    def testRecursiveIgnorePreservesReservedAndGelfNamesInNestedDicts(self):
+        formatter = GelfFormatter(
+            ignored_attrs=["password"],
+            recursive_ignore=True,
+        )
+        self.log_handler.setFormatter(formatter)
+
+        self.logger.info(
+            MSG,
+            extra={
+                "id": "top-level-prohibited",
+                "user": {
+                    "id": 42,
+                    "name": "alice",
+                    "message": "hello",
+                    "password": "secret",
+                },
+            },
+        )
+
+        gelf = json.loads(self.buffer.getvalue())
+        self.assertNotIn("_id", gelf)
+        self.assertEqual(
+            gelf["_user"],
+            {"id": 42, "name": "alice", "message": "hello"},
+        )
+
+    def testRecursiveIgnoreNonStringKeysScalarsAndNonSerializable(self):
+        formatter = GelfFormatter(
+            ignored_attrs=["secret"],
+            recursive_ignore=True,
+        )
+        record = logging.makeLogRecord(
+            {
+                "msg": MSG,
+                "levelno": logging.INFO,
+                "scalar_int": 123,
+                "scalar_none": None,
+                "int_keys": {1: "one", "secret": "drop"},
+                "non_serializable_kept": {"tags": {1, 2}, "secret": "leak-me-not"},
+                "non_serializable_ignored": {"ok": True, "secret": object()},
+            }
+        )
+
+        fields = formatter.to_dict(record)
+        self.assertEqual(fields["_scalar_int"], 123)
+        self.assertIsNone(fields["_scalar_none"])
+        self.assertEqual(fields["_int_keys"], {1: "one"})
+        self.assertIsInstance(fields["_non_serializable_kept"], str)
+        self.assertNotIn("leak-me-not", fields["_non_serializable_kept"])
+        self.assertNotIn("secret", fields["_non_serializable_kept"])
+        self.assertEqual(fields["_non_serializable_ignored"], {"ok": True})
+
+        gelf = json.loads(formatter.format(record))
+        self.assertEqual(gelf["_int_keys"], {"1": "one"})
+        self.assertEqual(gelf["_non_serializable_ignored"], {"ok": True})
+
+    def testRecursiveIgnoreSharedAndCyclicStructures(self):
+        formatter = GelfFormatter(
+            ignored_attrs=["password"],
+            recursive_ignore=True,
+        )
+
+        shared_dict = {"user": "alice", "password": "secret"}
+        shared_tuple = ({"user": "bob", "password": "secret"},)
+        dag_record = logging.makeLogRecord(
+            {
+                "msg": MSG,
+                "levelno": logging.INFO,
+                "payload": {
+                    "primary": shared_dict,
+                    "replica": shared_dict,
+                    "tuples": (shared_tuple, shared_tuple),
+                },
+            }
+        )
+        dag_gelf = json.loads(formatter.format(dag_record))
+        self.assertEqual(
+            dag_gelf["_payload"],
+            {
+                "primary": {"user": "alice"},
+                "replica": {"user": "alice"},
+                "tuples": [[{"user": "bob"}], [{"user": "bob"}]],
+            },
+        )
+        self.assertEqual(shared_dict, {"user": "alice", "password": "secret"})
+
+        # Cycle under an ignored key is pruned cleanly and serializes without error
+        pruned_cycle = {"user": "alice"}
+        pruned_cycle["password"] = pruned_cycle
+        pruned_record = logging.makeLogRecord(
+            {"msg": MSG, "levelno": logging.INFO, "data": pruned_cycle}
+        )
+        self.assertEqual(
+            json.loads(formatter.format(pruned_record))["_data"],
+            {"user": "alice"},
+        )
+
+        # Remaining cycles do not cause RecursionError; json.dumps raises ValueError
+        cyclic_dict = {"user": "alice", "password": "secret"}
+        cyclic_dict["self"] = cyclic_dict
+        cyclic_dict_record = logging.makeLogRecord(
+            {"msg": MSG, "levelno": logging.INFO, "data": cyclic_dict}
+        )
+        with self.assertRaises(ValueError):
+            formatter.to_dict(cyclic_dict_record)
+        self.assertIn("password", cyclic_dict)
+
+        cyclic_list = [{"user": "alice", "password": "secret"}]
+        cyclic_list.append(cyclic_list)
+        cyclic_list_record = logging.makeLogRecord(
+            {"msg": MSG, "levelno": logging.INFO, "data": cyclic_list}
+        )
+        with self.assertRaises(ValueError):
+            formatter.to_dict(cyclic_list_record)
+        self.assertIn("password", cyclic_list[0])
+
     def testNonSerializable(self):
         formatter = GelfFormatter()
         self.log_handler.setFormatter(formatter)
@@ -231,6 +515,30 @@ class TestUtilityMethods(TestCase):
     def testUnderscorePrefix(self):
         self.assertEqual(_prefix("foo"), "_foo")
         self.assertEqual(_prefix("_foo"), "_foo")
+
+    def testRemoveIgnoredAttrsCycles(self):
+        cyclic_dict = {"user": "alice", "password": "secret"}
+        cyclic_dict["self"] = cyclic_dict
+        filtered_dict = _remove_ignored_attrs(cyclic_dict, {"password"})
+        self.assertEqual(set(filtered_dict.keys()), {"user", "self"})
+        self.assertIs(filtered_dict["self"], filtered_dict)
+        self.assertIsNot(filtered_dict, cyclic_dict)
+        self.assertIn("password", cyclic_dict)
+
+        cyclic_list = [{"user": "alice", "password": "secret"}]
+        cyclic_list.append(cyclic_list)
+        filtered_list = _remove_ignored_attrs(cyclic_list, {"password"})
+        self.assertEqual(filtered_list[0], {"user": "alice"})
+        self.assertIs(filtered_list[1], filtered_list)
+        self.assertIsNot(filtered_list, cyclic_list)
+
+        holder = []
+        cyclic_tuple = ({"user": "alice", "password": "secret"}, holder)
+        holder.append(cyclic_tuple)
+        filtered_tuple = _remove_ignored_attrs(cyclic_tuple, {"password"})
+        self.assertEqual(filtered_tuple[0], {"user": "alice"})
+        self.assertIsInstance(filtered_tuple, tuple)
+        self.assertIsInstance(filtered_tuple[1], list)
 
     def testChomp(self):
         self.assertEqual(chomp("foo\r\n"), "foo")
