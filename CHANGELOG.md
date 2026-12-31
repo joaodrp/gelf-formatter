@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-31
+
+### Fixed
+
+- Fall back to `str()` for cyclic/self-referential attribute values instead of raising `ValueError` during JSON serialization.
+- Exclude attributes whose prefixed GELF key matches a prohibited key such as `_id`.
+
 ## [1.2.1] - 2026-12-29
 
 ### Fixed
