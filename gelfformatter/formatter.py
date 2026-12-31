@@ -239,17 +239,22 @@ class GelfFormatter(logging.Formatter):
             else None
         )
 
+        prohibited_gelf_keys = {_prefix(x) for x in GELF_IGNORED_ATTRS}
+
         # Everything else is considered an additional attribute
         for key, value in record.__dict__.items():
             if key not in GELF_IGNORED_ATTRS and key not in excluded_attrs:
+                prefixed_key = _prefix(key)
+                if prefixed_key in prohibited_gelf_keys:
+                    continue
                 if ignored_attrs_set is not None:
                     value = _remove_ignored_attrs(value, ignored_attrs_set)
                 try:
                     json.dumps(value)
-                except (TypeError, OverflowError):
+                except (TypeError, OverflowError, ValueError):
                     # If value is not JSON serializable, convert to string
-                    log_record[_prefix(key)] = str(value)
+                    log_record[prefixed_key] = str(value)
                 else:
-                    log_record[_prefix(key)] = value
+                    log_record[prefixed_key] = value
 
         return log_record

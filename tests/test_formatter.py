@@ -504,14 +504,17 @@ class TestGelfFormatter(TestCase):
             {"user": "alice"},
         )
 
-        # Remaining cycles do not cause RecursionError; json.dumps raises ValueError
+        # Remaining cycles fall back to str() without leaking ignored keys
         cyclic_dict = {"user": "alice", "password": "secret"}
         cyclic_dict["self"] = cyclic_dict
         cyclic_dict_record = logging.makeLogRecord(
             {"msg": MSG, "levelno": logging.INFO, "data": cyclic_dict}
         )
-        with self.assertRaises(ValueError):
-            formatter.to_dict(cyclic_dict_record)
+        cyclic_dict_gelf = json.loads(formatter.format(cyclic_dict_record))
+        self.assertIsInstance(cyclic_dict_gelf["_data"], str)
+        self.assertNotIn("password", cyclic_dict_gelf["_data"])
+        self.assertNotIn("secret", cyclic_dict_gelf["_data"])
+        self.assertIn("alice", cyclic_dict_gelf["_data"])
         self.assertIn("password", cyclic_dict)
 
         cyclic_list = [{"user": "alice", "password": "secret"}]
@@ -519,9 +522,41 @@ class TestGelfFormatter(TestCase):
         cyclic_list_record = logging.makeLogRecord(
             {"msg": MSG, "levelno": logging.INFO, "data": cyclic_list}
         )
-        with self.assertRaises(ValueError):
-            formatter.to_dict(cyclic_list_record)
+        cyclic_list_gelf = json.loads(formatter.format(cyclic_list_record))
+        self.assertIsInstance(cyclic_list_gelf["_data"], str)
+        self.assertNotIn("password", cyclic_list_gelf["_data"])
+        self.assertNotIn("secret", cyclic_list_gelf["_data"])
+        self.assertIn("alice", cyclic_list_gelf["_data"])
         self.assertIn("password", cyclic_list[0])
+
+    def testCyclicValueWithoutRecursiveIgnore(self):
+        formatter = GelfFormatter()
+        cyclic: dict[str, object] = {"ok": 1}
+        cyclic["self"] = cyclic
+        record = logging.makeLogRecord(
+            {"msg": MSG, "levelno": logging.INFO, "payload": cyclic}
+        )
+
+        fields = formatter.to_dict(record)
+        self.assertIsInstance(fields["_payload"], str)
+        self.assertEqual(fields, json.loads(formatter.format(record)))
+
+    def testProhibitedIdAndUnderscoreIdIgnored(self):
+        formatter = GelfFormatter()
+        record = logging.makeLogRecord(
+            {
+                "msg": MSG,
+                "levelno": logging.INFO,
+                "id": "blocked",
+                "_id": "also-blocked",
+                "__id": "allowed",
+            }
+        )
+
+        fields = formatter.to_dict(record)
+        self.assertNotIn("_id", fields)
+        self.assertEqual(fields["__id"], "allowed")
+        self.assertEqual(fields, json.loads(formatter.format(record)))
 
     def testNonSerializable(self):
         formatter = GelfFormatter()
